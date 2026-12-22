@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="borderGrad" x1="12" y1="12" x2="244" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="50%" stop-color="#4ade80"/>
+      <stop offset="100%" stop-color="#bef264"/>
+    </linearGradient>
+    <linearGradient id="tqGrad" x1="36" y1="70" x2="218" y2="190" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="48%" stop-color="#4ade80"/>
+      <stop offset="100%" stop-color="#bef264"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="25%" cy="18%" r="75%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#090b0a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <!-- Squircle background -->
+  <rect x="8" y="8" width="240" height="240" rx="56" ry="56" fill="#090b0a"/>
+  <rect x="8" y="8" width="240" height="240" rx="56" ry="56" fill="url(#glow)"/>
+  <!-- Orbit-theme gradient border -->
+  <rect x="11" y="11" width="234" height="234" rx="53" ry="53" fill="none" stroke="url(#borderGrad)" stroke-width="6"/>
+  <!-- Unified 'T' -->
+  <path d="M40 80 Q40 72 48 72 H108 Q116 72 116 80 V88 Q116 96 108 96 H90 V176 Q90 184 82 184 H74 Q66 184 66 176 V96 H48 Q40 96 40 88 Z" fill="url(#tqGrad)"/>
+  <!-- Unified 'Q' -->
+  <circle cx="168" cy="126" r="42" fill="none" stroke="url(#tqGrad)" stroke-width="23"/>
+  <line x1="180" y1="146" x2="210" y2="180" stroke="url(#tqGrad)" stroke-width="22" stroke-linecap="round"/>
+</svg>

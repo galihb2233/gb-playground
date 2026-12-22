@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b120f"/>
+      <stop offset="100%" stop-color="#070a09"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="55%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#bef264"/>
+    </linearGradient>
+  </defs>
+  <rect x="10" y="10" width="236" height="236" rx="54" fill="url(#bgGrad)" stroke="url(#accentGrad)" stroke-width="10"/>
+  <rect x="28" y="28" width="200" height="200" rx="40" fill="none" stroke="#10b981" stroke-opacity="0.2" stroke-width="2"/>
+  <text x="128" y="148" text-anchor="middle" font-family="Google Sans, Segoe UI, Arial, sans-serif" font-weight="800" font-size="82" letter-spacing="-2" fill="url(#accentGrad)">OVP</text>
+</svg>

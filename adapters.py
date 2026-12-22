@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -12,10 +13,20 @@ from typing import Callable
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import QApplication, QMainWindow, QSizeGrip, QWidget
 
-SCRATCH_ROOT = Path(r"C:\Users\rifqi\.gemini\antigravity\scratch")
-OMNI_DIR = SCRATCH_ROOT / "omni-video-preparer"
-PROMPT_DIR = SCRATCH_ROOT / "prompt-drop"
-TOPAZ_DIR = SCRATCH_ROOT / "rhea-4k-upscaler"
+BASE_DIR = Path(__file__).resolve().parent
+APPS_DIR = BASE_DIR / "apps"
+OMNI_DIR = APPS_DIR / "omni-video-preparer"
+PROMPT_DIR = APPS_DIR / "prompt-drop"
+TOPAZ_DIR = APPS_DIR / "rhea-4k-upscaler"
+
+
+def detect_topaz(mod: ModuleType) -> bool:
+    """Return True if Topaz Video AI ffmpeg.exe and models directory exist on this PC."""
+    if os.environ.get("GB_FORCE_NO_TOPAZ") == "1":
+        return False
+    ff = Path(getattr(mod, "FFMPEG_EXE", ""))
+    models = Path(getattr(mod, "TOPAZ_MODELS_DIR", ""))
+    return ff.is_file() and models.is_dir()
 
 
 def _ensure_sys_path(path: Path) -> None:
@@ -727,8 +738,94 @@ def _enhance_upscaler_main_ui(win: QMainWindow, mod: ModuleType) -> None:
     mod.unique_output_path = _dynamic_output_path  # type: ignore[attr-defined]
 
 
+def _apply_topaz_missing_state(win: QMainWindow) -> None:
+    """Gracefully grey out the Upscaler panel when Topaz Video AI isn't installed."""
+    from PyQt6.QtGui import QColor, QFont
+    from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
+
+    win.setAcceptDrops(False)
+    win.dragEnterEvent = lambda e: e.ignore()  # type: ignore[method-assign]
+    win.dragLeaveEvent = lambda _e: None  # type: ignore[method-assign]
+    win.dropEvent = lambda e: e.ignore()  # type: ignore[method-assign]
+
+    # Disable all interactive controls so nothing errors out
+    for attr in ("drop_zone", "model_switch", "radio_1080", "radio_4k", "_gb_radio_mp4", "_gb_radio_mov", "export_btn"):
+        w = getattr(win, attr, None)
+        if w is not None:
+            w.setEnabled(False)
+
+    # Subtle translucent greyed-out overlay card over the Upscaler panel
+    root = win.centralWidget()
+    if root is None:
+        return
+    overlay = QWidget(root)
+    overlay.setObjectName("gbTopazMissingOverlay")
+    overlay.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    overlay.setStyleSheet("""
+        QWidget#gbTopazMissingOverlay {
+            background-color: rgba(10, 14, 12, 222);
+            border: 1px dashed rgba(148, 163, 155, 110);
+            border-radius: 14px;
+        }
+    """)
+    vlay = QVBoxLayout(overlay)
+    vlay.setContentsMargins(24, 24, 24, 24)
+    vlay.setSpacing(8)
+    vlay.addStretch(1)
+
+    badge = QLabel("UNAVAILABLE", overlay)
+    badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    badge.setFont(QFont("Google Sans", 8, QFont.Weight.Bold))
+    badge.setStyleSheet(
+        "background: rgba(100, 116, 108, 70); color: #cbd5d0; "
+        "border-radius: 6px; padding: 3px 10px;"
+    )
+    badge_wrap = QWidget(overlay)
+    badge_wrap.setStyleSheet("background: transparent;")
+    from PyQt6.QtWidgets import QHBoxLayout
+    bw_lay = QHBoxLayout(badge_wrap)
+    bw_lay.setContentsMargins(0, 0, 0, 4)
+    bw_lay.addStretch(1)
+    bw_lay.addWidget(badge)
+    bw_lay.addStretch(1)
+    vlay.addWidget(badge_wrap)
+
+    title = QLabel("Topaz Video AI Not Detected", overlay)
+    title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    title.setFont(QFont("Google Sans", 14, QFont.Weight.Bold))
+    title.setStyleSheet("color: #cbd5d0; background: transparent;")
+    vlay.addWidget(title)
+
+    sub = QLabel(
+        "Install Topaz Video AI on this PC to enable batch upscaling.\n"
+        "Omni Prep and PromptDrop remain fully available.",
+        overlay,
+    )
+    sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    sub.setWordWrap(True)
+    sub.setFont(QFont("Google Sans", 9))
+    sub.setStyleSheet("color: #8a9992; background: transparent;")
+    vlay.addWidget(sub)
+    vlay.addStretch(1)
+
+    # Keep overlay sized to Upscaler root
+    orig_resize = root.resizeEvent
+
+    def _sync_missing_overlay(ev) -> None:
+        orig_resize(ev)
+        overlay.setGeometry(root.rect().adjusted(0, 2, 0, 0))
+        overlay.raise_()
+
+    root.resizeEvent = _sync_missing_overlay  # type: ignore[method-assign]
+    overlay.setGeometry(root.rect().adjusted(0, 2, 0, 0))
+    overlay.show()
+    overlay.raise_()
+    win._gb_missing_overlay = overlay  # type: ignore[attr-defined]
+    _ = QColor
+
+
 def load_topaz_tool(host_window: QMainWindow) -> EmbeddedTool:
-    """Load and embed Upscaler (Rhea / Proteus 4K Upscaler)."""
+    """Load and embed Upscaler (Rhea / Proteus 4K Upscaler), or grey out if Topaz isn't installed."""
     _ensure_sys_path(TOPAZ_DIR)
     mod = _load_module_from_file("_gb_topaz_app", TOPAZ_DIR / "app.py")
     _redirect_topmost(mod, host_window)
@@ -742,6 +839,10 @@ def load_topaz_tool(host_window: QMainWindow) -> EmbeddedTool:
     win = mod.MainWindow()
     _strip_window_chrome(win, host_window)
     _enhance_upscaler_main_ui(win, mod)
+
+    has_topaz = detect_topaz(mod)
+    if not has_topaz:
+        _apply_topaz_missing_state(win)
 
     # Prevent embedded completion state from calling winId() / fighting GB Playground's window
     if hasattr(win, "_bring_to_front"):
@@ -787,7 +888,11 @@ def load_topaz_tool(host_window: QMainWindow) -> EmbeddedTool:
     return EmbeddedTool(
         key="upscaler",
         label="Upscaler",
-        subtitle="Topaz Video AI · Rhea & Proteus batch upscaler · 1080p / 4K",
+        subtitle=(
+            "Topaz Video AI · Rhea & Proteus batch upscaler · 1080p / 4K"
+            if has_topaz
+            else "Topaz Video AI not detected on this PC (greyed out)"
+        ),
         window=win,
         progress_fn=_progress,
         shutdown_fn=_shutdown,

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#13251E"/>
+      <stop offset="100%" stop-color="#090C0B"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="55%" stop-color="#4ADE80"/>
+      <stop offset="100%" stop-color="#A3E635"/>
+    </linearGradient>
+  </defs>
+  <rect x="14" y="14" width="228" height="228" rx="56" fill="url(#bg)" stroke="url(#accent)" stroke-width="10"/>
+  <text x="128" y="166"
+        text-anchor="middle"
+        font-family="Google Sans, Segoe UI, Arial, sans-serif"
+        font-size="112"
+        font-weight="700"
+        letter-spacing="-4"
+        fill="url(#accent)">PD</text>
+</svg>

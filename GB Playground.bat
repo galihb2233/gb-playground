@@ -1,3 +1,13 @@
 @echo off
-cd /d "C:\Users\rifqi\.gemini\antigravity\scratch\gb-playground"
-start "" "C:\Users\rifqi\AppData\Local\Programs\Python\Python312\pythonw.exe" "C:\Users\rifqi\.gemini\antigravity\scratch\gb-playground\app.py"
+cd /d "%~dp0"
+where pythonw >nul 2>nul
+if %errorlevel%==0 (
+    start "" pythonw "%~dp0app.py"
+) else (
+    where pyw >nul 2>nul
+    if %errorlevel%==0 (
+        start "" pyw "%~dp0app.py"
+    ) else (
+        python "%~dp0app.py"
+    )
+)

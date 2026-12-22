@@ -1,3 +1,11 @@
 __pycache__/
 *.py[cod]
 data/window_state.json
+
+# Runtime folders inside bundled apps
+apps/omni-video-preparer/data/
+apps/omni-video-preparer/outputs/
+apps/omni-video-preparer/uploads/
+apps/rhea-4k-upscaler/window_state.json
+apps/rhea-4k-upscaler/bin/
+apps/rhea-4k-upscaler/models/
