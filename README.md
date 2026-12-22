@@ -23,6 +23,8 @@ Then double-click **`GB Playground.bat`** (or `GB Playground.vbs` for silent lau
 python app.py
 ```
 
+To add a Desktop shortcut with icon, double-click **`Create Desktop Shortcut.vbs`**.
+
 ## Notes
 - Auto-collapses into a liquid squircle after 5 seconds of inactivity (shows live background render progress). Hover or click the squircle to expand back smoothly.
 - Switching tabs never cancels background renders.
