@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1511"/>
+      <stop offset="100%" stop-color="#111d17"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="55%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#a3e635"/>
+    </linearGradient>
+  </defs>
+  <rect x="14" y="14" width="228" height="228" rx="56" fill="url(#bg)" stroke="url(#accent)" stroke-width="10"/>
+  <circle cx="52" cy="52" r="5" fill="#10b981" opacity="0.45"/>
+  <circle cx="204" cy="52" r="5" fill="#a3e635" opacity="0.45"/>
+  <circle cx="52" cy="204" r="5" fill="#22c55e" opacity="0.4"/>
+  <circle cx="204" cy="204" r="5" fill="#10b981" opacity="0.4"/>
+  <text x="128" y="160" text-anchor="middle" font-family="Google Sans, Segoe UI, sans-serif" font-size="108" font-weight="800" fill="url(#accent)" letter-spacing="-4">GB</text>
+</svg>
