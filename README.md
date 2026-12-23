@@ -10,6 +10,7 @@ Unified borderless PyQt6 desktop suite combining:
 - **Python 3.10+**
 - **FFmpeg & FFprobe** available in `PATH` (for Omni Prep)
 - *(Optional)* **Topaz Video AI** — if not installed on a PC, the **Upscaler** tab gracefully greys out while **Omni Prep** and **PromptDrop** continue to work normally.
+- *(Optional)* **Voidtools Everything** (desktop app running in background) — powers the **Live Video Tracker** right-edge drawer (`Ctrl+T`) using the bundled `bin/es.exe` CLI (tracks the 10 newest `.mp4`/`.mov` files in `D:\Dropbox`, configurable per PC).
 
 ## Setup & Run
 ```powershell

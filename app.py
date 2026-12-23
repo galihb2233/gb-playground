@@ -51,6 +51,7 @@ from PyQt6.QtWidgets import (
 
 from adapters import EmbeddedTool, load_omni_tool, load_prompt_tool, load_topaz_tool
 import theme
+from video_tracker import DRAWER_WIDTH, LiveVideoTrackerDrawer, TrackerEdgeHandle
 
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 FONTS_DIR = APP_DIR / "fonts"
@@ -839,10 +840,12 @@ class LaunchMorphOverlay(QWidget):
             return
         self.setGeometry(self._root.rect())
         self._root.set_suppress_paint(False)
+        win = self._root.window()
         for child in self._root.children():
             if isinstance(child, QWidget) and child is not self and not isinstance(child, (CloseMorphOverlay, LiquidCollapseOverlay, CollapsedPillWidget)):
+                if child is getattr(win, "tracker_drawer", None) and not getattr(win, "_drawer_open", False):
+                    continue
                 child.setVisible(True)
-        win = self._root.window()
         hdr = getattr(win, "header", None)
         if hdr is not None:
             self._anchor = compute_title_anchor(hdr, self._root)
@@ -875,10 +878,13 @@ class LaunchMorphOverlay(QWidget):
         self.hide()
         self._snapshot = None
         self._root.set_suppress_paint(False)
+        win = self._root.window()
         for child in self._root.children():
             if isinstance(child, QWidget) and child is not self and not isinstance(child, (CloseMorphOverlay, LiquidCollapseOverlay, CollapsedPillWidget)):
+                if child is getattr(win, "tracker_drawer", None) and not getattr(win, "_drawer_open", False):
+                    child.setVisible(False)
+                    continue
                 child.setVisible(True)
-        win = self._root.window()
         hdr = getattr(win, "header", None)
         if hdr is not None:
             hdr.title_lbl.setVisible(True)
@@ -1545,7 +1551,15 @@ class GBPlaygroundWindow(QMainWindow):
         self._was_running: dict[str, bool] = {}
         self._last_activity = time.monotonic()
         self._unfocused_since: float | None = None
+        self._drawer_open = False
+        self._drawer_animating = False
+        self._base_width = 780
         self.tools: list[EmbeddedTool] = []
+
+        self._drawer_anim = QVariantAnimation(self)
+        self._drawer_anim.setEasingCurve(QEasingCurve.Type.OutQuint)
+        self._drawer_anim.valueChanged.connect(self._on_drawer_anim_step)
+        self._drawer_anim.finished.connect(self._on_drawer_anim_done)
 
         self._idle_check_timer = QTimer(self)
         self._idle_check_timer.setInterval(400)
@@ -1578,8 +1592,14 @@ class GBPlaygroundWindow(QMainWindow):
         self.root = DotsBackgroundRoot(self._current_palette, self)
         self.setCentralWidget(self.root)
 
-        main = QVBoxLayout(self.root)
-        main.setContentsMargins(18, 12, 18, 16)
+        root_h = QHBoxLayout(self.root)
+        root_h.setContentsMargins(0, 0, 0, 0)
+        root_h.setSpacing(0)
+
+        self.left_panel = QWidget(self.root)
+        self.left_panel.setStyleSheet("background: transparent;")
+        main = QVBoxLayout(self.left_panel)
+        main.setContentsMargins(18, 12, 6, 16)
         main.setSpacing(10)
 
         # 1. Unified iridescent header
@@ -1599,21 +1619,43 @@ class GBPlaygroundWindow(QMainWindow):
         ]
 
         # 3. 3-way fluid pill switcher
-        self.tool_switch = ToolSwitch([t.label for t in self.tools], self._current_palette, self.root)
+        self.tool_switch = ToolSwitch([t.label for t in self.tools], self._current_palette, self.left_panel)
         self.tool_switch.index_changed.connect(self._on_tab_changed)
         main.addWidget(self.tool_switch)
 
         # 4. Fluid stacked tool container (slide from top + fade)
-        self.stack = FluidStackedContainer(self.root)
+        self.stack = FluidStackedContainer(self.left_panel)
         for tool in self.tools:
             self.stack.addWidget(tool.window)
         main.addWidget(self.stack, stretch=1)
 
         # 5. Subtle hint bar
-        self.footer_lbl = QLabel("Ctrl+1 Omni Prep   ·   Ctrl+2 Upscaler   ·   Ctrl+3 PromptDrop")
+        self.footer_lbl = QLabel("Ctrl+1 Omni Prep   ·   Ctrl+2 Upscaler   ·   Ctrl+3 PromptDrop   ·   Ctrl+T Tracker")
         self.footer_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.footer_lbl.setFont(QFont(theme.APP_FONT_FAMILY, 8))
         main.addWidget(self.footer_lbl)
+
+        root_h.addWidget(self.left_panel, stretch=1)
+
+        # Right-edge vertical handle + collapsible Live Video Tracker drawer
+        upscaler_enabled = bool(getattr(self.tools[1].window, "drop_zone", None) and self.tools[1].window.drop_zone.isEnabled())
+        self.tracker_handle = TrackerEdgeHandle(self._current_palette, self.root)
+        self.tracker_handle.open_requested.connect(lambda: self.set_tracker_open(True))
+        self.tracker_handle.toggle_requested.connect(self.toggle_tracker_drawer)
+        root_h.addWidget(self.tracker_handle)
+
+        self.tracker_drawer = LiveVideoTrackerDrawer(
+            self._current_palette,
+            upscaler_enabled=upscaler_enabled,
+            parent=self.root,
+        )
+        self.tracker_drawer.setFixedWidth(0)
+        self.tracker_drawer.hide()
+        self.tracker_drawer.send_prep.connect(self._on_tracker_send_prep)
+        self.tracker_drawer.send_rev.connect(self._on_tracker_send_rev)
+        self.tracker_drawer.send_upscale.connect(self._on_tracker_send_upscale)
+        self.tracker_drawer.new_files_detected.connect(lambda _n: self.tracker_handle.mark_unread())
+        root_h.addWidget(self.tracker_drawer)
 
         # 6. Signature overlays + auto-collapse squircle pill
         self.launch_overlay = LaunchMorphOverlay(self.root, self._current_palette)
@@ -1633,6 +1675,8 @@ class GBPlaygroundWindow(QMainWindow):
         for i in range(len(self.tools)):
             sc = QShortcut(QKeySequence(f"Ctrl+{i + 1}"), self)
             sc.activated.connect(lambda idx=i: self.tool_switch.set_index(idx))
+        sc_tr = QShortcut(QKeySequence("Ctrl+T"), self)
+        sc_tr.activated.connect(self.toggle_tracker_drawer)
 
     def _apply_palette_widgets(self, pal: theme.TabPalette) -> None:
         self._current_palette = pal
@@ -1643,10 +1687,110 @@ class GBPlaygroundWindow(QMainWindow):
         self.close_overlay.set_palette(pal)
         self.collapse_overlay.set_palette(pal)
         self.collapsed_pill.set_palette(pal)
+        if hasattr(self, "tracker_handle"):
+            self.tracker_handle.set_palette(pal)
+        if hasattr(self, "tracker_drawer"):
+            self.tracker_drawer.set_palette(pal)
         fc = pal.footer_color
         self.footer_lbl.setStyleSheet(
             f"color: rgba({fc.red()}, {fc.green()}, {fc.blue()}, {fc.alpha()}); background: transparent;"
         )
+
+    # ---- Live Video Tracker fluid right-edge drawer ----
+    def toggle_tracker_drawer(self) -> None:
+        self.set_tracker_open(not self._drawer_open)
+
+    def set_tracker_open(self, opened: bool, instant: bool = False) -> None:
+        if self._collapsed or self._collapse_morphing or self._closing_anim_active:
+            return
+        if opened == self._drawer_open and not self._drawer_animating:
+            return
+        self._touch_activity()
+        # Capture base width cleanly before starting a fresh open/close cycle
+        if not self._drawer_animating:
+            if opened:
+                self._base_width = max(self._expanded_min_size.width(), self.width())
+            else:
+                self._base_width = max(self._expanded_min_size.width(), self.width() - self.tracker_drawer.width())
+        self._drawer_open = opened
+        self.tracker_handle.set_drawer_open(opened)
+
+        cur_w = self.tracker_drawer.width() if self.tracker_drawer.isVisible() else 0
+        target_w = DRAWER_WIDTH if opened else 0
+
+        if opened:
+            self.tracker_drawer.show()
+            self.tracker_drawer.poll_now()
+            # Keep window inside right edge of monitor when expanding
+            tl = self.frameGeometry().topLeft()
+            scr = QApplication.screenAt(tl) or QApplication.primaryScreen()
+            if scr is not None:
+                ag = scr.availableGeometry()
+                final_right = tl.x() + self._base_width + DRAWER_WIDTH
+                if final_right > ag.right():
+                    self.move(max(ag.left(), ag.right() - (self._base_width + DRAWER_WIDTH)), tl.y())
+
+        self._drawer_anim.stop()
+        if instant or theme.prefers_reduced_motion():
+            self._drawer_animating = False
+            self.tracker_drawer.setFixedWidth(target_w)
+            if not opened:
+                self.tracker_drawer.hide()
+            self.resize(self._base_width + target_w, self.height())
+            return
+
+        self._drawer_animating = True
+        self._drawer_anim.setDuration(theme.anim_duration(340 if opened else 280))
+        self._drawer_anim.setStartValue(float(cur_w))
+        self._drawer_anim.setEndValue(float(target_w))
+        self._drawer_anim.start()
+
+    def _on_drawer_anim_step(self, val: object) -> None:
+        dw = max(0, int(round(float(val))))  # type: ignore[arg-type]
+        self.tracker_drawer.setFixedWidth(dw)
+        self.resize(self._base_width + dw, self.height())
+
+    def _on_drawer_anim_done(self) -> None:
+        self._drawer_animating = False
+        if not self._drawer_open:
+            self.tracker_drawer.setFixedWidth(0)
+            self.tracker_drawer.hide()
+            self.resize(self._base_width, self.height())
+        else:
+            self.tracker_drawer.setFixedWidth(DRAWER_WIDTH)
+            self.resize(self._base_width + DRAWER_WIDTH, self.height())
+
+    def _on_tracker_send_prep(self, path: Path) -> None:
+        self._touch_activity()
+        omni_win = self.tools[0].window
+        self.tool_switch.set_index(0)
+        ms = getattr(omni_win, "mode_switch", None)
+        if ms is not None and hasattr(ms, "set_mode"):
+            ms.set_mode(0)
+        if hasattr(omni_win, "_load_video"):
+            omni_win._load_video("prep", path)
+        self._set_last_action(f"Prep · {path.name}")
+
+    def _on_tracker_send_rev(self, path: Path) -> None:
+        self._touch_activity()
+        omni_win = self.tools[0].window
+        self.tool_switch.set_index(0)
+        ms = getattr(omni_win, "mode_switch", None)
+        if ms is not None and hasattr(ms, "set_mode"):
+            ms.set_mode(1)
+        if hasattr(omni_win, "_load_video"):
+            omni_win._load_video("rev", path)
+        self._set_last_action(f"Rev · {path.name}")
+
+    def _on_tracker_send_upscale(self, path: Path) -> None:
+        self._touch_activity()
+        up_win = self.tools[1].window
+        if not (getattr(up_win, "drop_zone", None) and up_win.drop_zone.isEnabled()):
+            return
+        self.tool_switch.set_index(1)
+        if hasattr(up_win, "_add_files"):
+            up_win._add_files([path])
+        self._set_last_action(f"Upscale · {path.name}")
 
     def _on_palette_step(self, val: object) -> None:
         t = float(val)  # type: ignore[arg-type]
@@ -1819,6 +1963,9 @@ class GBPlaygroundWindow(QMainWindow):
         skip = (self.launch_overlay, self.close_overlay, self.collapse_overlay, self.collapsed_pill)
         for child in self.root.children():
             if isinstance(child, QWidget) and child not in skip:
+                if child is getattr(self, "tracker_drawer", None) and visible and not self._drawer_open:
+                    child.setVisible(False)
+                    continue
                 child.setVisible(visible)
 
     def _on_expand_morph_done(self) -> None:
@@ -1983,14 +2130,22 @@ class GBPlaygroundWindow(QMainWindow):
             self._set_last_action(f"{self.tools[tab_idx].label} · Active")
             self._animate_to_palette(tab_idx, instant=True)
 
+        # Remember base expanded width (without transient drawer width)
+        self._base_width = max(self._expanded_min_size.width(), self.width())
+
     def _save_window_state(self) -> None:
         if self.isMinimized():
             return
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         try:
             pos = self.frameGeometry().topLeft()
-            save_w = self._expanded_size.width() if (self._collapsed or self._collapse_morphing) else self.width()
-            save_h = self._expanded_size.height() if (self._collapsed or self._collapse_morphing) else self.height()
+            if self._collapsed or self._collapse_morphing:
+                save_w = self._base_width
+                save_h = self._expanded_size.height()
+            else:
+                drawer_extra = self.tracker_drawer.width() if (hasattr(self, "tracker_drawer") and self.tracker_drawer.isVisible()) else 0
+                save_w = max(self._expanded_min_size.width(), self.width() - drawer_extra)
+                save_h = self.height()
             STATE_FILE.write_text(
                 json.dumps({
                     "x": int(pos.x()),
@@ -2029,6 +2184,8 @@ class GBPlaygroundWindow(QMainWindow):
         self._status_timer.stop()
         self._save_window_state()
         theme.set_window_topmost(self, False)
+        if hasattr(self, "tracker_drawer"):
+            self.tracker_drawer.shutdown()
         for tool in self.tools:
             tool.shutdown()
         self.close_overlay.play()

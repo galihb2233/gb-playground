@@ -234,6 +234,14 @@ def load_omni_tool(host_window: QMainWindow) -> EmbeddedTool:
     win = mod.MainWindow()
     _strip_window_chrome(win, host_window)
 
+    # Match GB Playground's signature Blue tab identity for Omni Prep on every PC
+    tm = getattr(win, "theme_mgr", None)
+    if tm is not None and hasattr(tm, "set_theme"):
+        try:
+            tm.set_theme("blue")
+        except Exception:
+            pass
+
     # Override closeEvent so closing happens cleanly without nested morphs
     def _progress() -> tuple[bool, int]:
         w = getattr(win, "worker", None)
@@ -994,6 +1002,14 @@ def load_topaz_tool(host_window: QMainWindow) -> EmbeddedTool:
             setattr(mod, fn_name, new_fn)
     win = mod.MainWindow()
     _strip_window_chrome(win, host_window)
+
+    # Match GB Playground's signature Blue tab identity for Omni Prep on every PC
+    tm = getattr(win, "theme_mgr", None)
+    if tm is not None and hasattr(tm, "set_theme"):
+        try:
+            tm.set_theme("blue")
+        except Exception:
+            pass
     _enhance_upscaler_main_ui(win, mod)
 
     has_topaz = detect_topaz(mod)
