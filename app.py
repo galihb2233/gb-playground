@@ -1544,6 +1544,7 @@ class GBPlaygroundWindow(QMainWindow):
         self._last_action = "Omni Prep · Ready"
         self._was_running: dict[str, bool] = {}
         self._last_activity = time.monotonic()
+        self._unfocused_since: float | None = None
         self.tools: list[EmbeddedTool] = []
 
         self._idle_check_timer = QTimer(self)
@@ -1665,6 +1666,7 @@ class GBPlaygroundWindow(QMainWindow):
 
     def _touch_activity(self) -> None:
         self._last_activity = time.monotonic()
+        self._unfocused_since = None
 
     def _on_tab_changed(self, idx: int) -> None:
         if 0 <= idx < len(self.tools):
@@ -1713,7 +1715,7 @@ class GBPlaygroundWindow(QMainWindow):
         return False
 
     def _check_idle_collapse(self) -> None:
-        """Collapse reliably whenever there has been zero user action for 5 seconds."""
+        """Auto-collapse 5s after losing focus, ONLY while cursor is outside the app window."""
         if (
             self._closing_anim_active
             or not self._launch_played
@@ -1722,11 +1724,19 @@ class GBPlaygroundWindow(QMainWindow):
             or self.isMinimized()
             or not self.isVisible()
         ):
+            self._unfocused_since = None
             return
-        if QApplication.activeModalWidget() is not None:
-            self._touch_activity()
+        from PyQt6.QtGui import QCursor
+
+        if QApplication.activeModalWidget() is not None or self.isActiveWindow() or self.frameGeometry().contains(QCursor.pos()):
+            self._unfocused_since = None
             return
-        if (time.monotonic() - self._last_activity) * 1000.0 >= COLLAPSE_DELAY_MS:
+        now = time.monotonic()
+        if self._unfocused_since is None:
+            self._unfocused_since = now
+            return
+        if (now - self._unfocused_since) * 1000.0 >= COLLAPSE_DELAY_MS:
+            self._unfocused_since = None
             self.collapse_to_pill()
 
     def collapse_to_pill(self) -> None:
