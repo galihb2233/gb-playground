@@ -919,7 +919,7 @@ class _StatusDot(QWidget):
 
 
 class TrackerEdgeHandle(QWidget):
-    """Thin vertical right-edge handle: hover (140ms) or click to open; click to close."""
+    """Thin vertical right-edge chevron handle (> / <): click-only toggle."""
 
     open_requested = pyqtSignal()
     toggle_requested = pyqtSignal()
@@ -931,15 +931,10 @@ class TrackerEdgeHandle(QWidget):
         self._hovered = False
         self._has_unread = False
         self._pulse = 0.0
-        self.setFixedWidth(14)
+        self.setFixedWidth(18)
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip("Live Video Tracker (Ctrl+T)")
-
-        self._hover_open_timer = QTimer(self)
-        self._hover_open_timer.setSingleShot(True)
-        self._hover_open_timer.setInterval(140)
-        self._hover_open_timer.timeout.connect(self._on_hover_open)
 
         self._pulse_timer = QTimer(self)
         self._pulse_timer.setInterval(60)
@@ -954,7 +949,6 @@ class TrackerEdgeHandle(QWidget):
         self._is_open = opened
         if opened:
             self._has_unread = False
-            self._hover_open_timer.stop()
         self.update()
 
     def mark_unread(self) -> None:
@@ -967,26 +961,18 @@ class TrackerEdgeHandle(QWidget):
             self._pulse = (self._pulse + 0.14) % (2.0 * math.pi)
             self.update()
 
-    def _on_hover_open(self) -> None:
-        if self._hovered and not self._is_open:
-            self.open_requested.emit()
-
     def enterEvent(self, event) -> None:
         self._hovered = True
-        if not self._is_open:
-            self._hover_open_timer.start()
         self.update()
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
         self._hovered = False
-        self._hover_open_timer.stop()
         self.update()
         super().leaveEvent(event)
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            self._hover_open_timer.stop()
             self.toggle_requested.emit()
             event.accept()
 
@@ -996,31 +982,45 @@ class TrackerEdgeHandle(QWidget):
         cx, cy = self.width() * 0.5, self.height() * 0.5
         pal = self._palette
 
-        # Subtle centered vertical capsule grip
-        gh = 96.0 if self._hovered else 72.0
-        gw = 4.6 if self._hovered else 3.4
-        grip_rect = QRectF(cx - gw * 0.5, cy - gh * 0.5, gw, gh)
-
-        if self._hovered or self._is_open:
-            grad = QLinearGradient(0, grip_rect.top(), 0, grip_rect.bottom())
-            grad.setColorAt(0.0, pal.accent_start)
-            grad.setColorAt(1.0, pal.accent_end)
+        # Subtle hover pill backdrop
+        if self._hovered:
+            bg = QColor(pal.accent_start)
+            bg.setAlpha(38)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(grad)
-            p.setOpacity(0.95 if self._hovered else 0.58)
-            p.drawRoundedRect(grip_rect, gw * 0.5, gw * 0.5)
+            p.setBrush(bg)
+            p.drawRoundedRect(QRectF(2.0, cy - 26.0, self.width() - 4.0, 52.0), 7.0, 7.0)
+
+        # Crisp vector chevron: '>' when closed, '<' when open
+        if self._hovered or self._is_open:
+            col = QColor(pal.accent_end if self._hovered else pal.accent_mid)
+            col.setAlpha(245 if self._hovered else 190)
+            stroke_w = 2.2
         else:
             col = QColor(pal.accent_mid)
-            col.setAlpha(95)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(col)
-            p.drawRoundedRect(grip_rect, gw * 0.5, gw * 0.5)
+            col.setAlpha(140)
+            stroke_w = 1.9
+
+        pen = QPen(col, stroke_w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+
+        chev = QPainterPath()
+        cx_c = cx - 1.5
+        if self._is_open:
+            chev.moveTo(cx_c + 3.0, cy - 6.5)
+            chev.lineTo(cx_c - 3.0, cy)
+            chev.lineTo(cx_c + 3.0, cy + 6.5)
+        else:
+            chev.moveTo(cx_c - 3.0, cy - 6.5)
+            chev.lineTo(cx_c + 3.0, cy)
+            chev.lineTo(cx_c - 3.0, cy + 6.5)
+        p.drawPath(chev)
 
         # Notification dot when brand-new video lands while closed
         if self._has_unread and not self._is_open:
             glow = 0.55 + 0.45 * math.sin(self._pulse)
             dc = QColor(pal.accent_end)
             dc.setAlpha(int(175 + 80 * glow))
-            p.setOpacity(1.0)
+            p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(dc)
-            p.drawEllipse(QPointF(cx, grip_rect.top() - 12.0), 3.3 + glow * 0.6, 3.3 + glow * 0.6)
+            p.drawEllipse(QPointF(cx, cy - 17.0), 3.0 + glow * 0.6, 3.0 + glow * 0.6)

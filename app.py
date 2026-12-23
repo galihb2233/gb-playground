@@ -843,7 +843,7 @@ class LaunchMorphOverlay(QWidget):
         win = self._root.window()
         for child in self._root.children():
             if isinstance(child, QWidget) and child is not self and not isinstance(child, (CloseMorphOverlay, LiquidCollapseOverlay, CollapsedPillWidget)):
-                if child is getattr(win, "tracker_drawer", None) and not getattr(win, "_drawer_open", False):
+                if child is getattr(win, "tracker_clip", None) and not getattr(win, "_drawer_open", False):
                     continue
                 child.setVisible(True)
         hdr = getattr(win, "header", None)
@@ -881,7 +881,7 @@ class LaunchMorphOverlay(QWidget):
         win = self._root.window()
         for child in self._root.children():
             if isinstance(child, QWidget) and child is not self and not isinstance(child, (CloseMorphOverlay, LiquidCollapseOverlay, CollapsedPillWidget)):
-                if child is getattr(win, "tracker_drawer", None) and not getattr(win, "_drawer_open", False):
+                if child is getattr(win, "tracker_clip", None) and not getattr(win, "_drawer_open", False):
                     child.setVisible(False)
                     continue
                 child.setVisible(True)
@@ -1644,18 +1644,23 @@ class GBPlaygroundWindow(QMainWindow):
         self.tracker_handle.toggle_requested.connect(self.toggle_tracker_drawer)
         root_h.addWidget(self.tracker_handle)
 
+        # Keep tracker_drawer fixed at DRAWER_WIDTH inside a clipping container (zero internal reflow!)
+        self.tracker_clip = QWidget(self.root)
+        self.tracker_clip.setStyleSheet("background: transparent;")
+        self.tracker_clip.setFixedWidth(0)
+        self.tracker_clip.hide()
+
         self.tracker_drawer = LiveVideoTrackerDrawer(
             self._current_palette,
             upscaler_enabled=upscaler_enabled,
-            parent=self.root,
+            parent=self.tracker_clip,
         )
-        self.tracker_drawer.setFixedWidth(0)
-        self.tracker_drawer.hide()
+        self.tracker_drawer.setFixedWidth(DRAWER_WIDTH)
         self.tracker_drawer.send_prep.connect(self._on_tracker_send_prep)
         self.tracker_drawer.send_rev.connect(self._on_tracker_send_rev)
         self.tracker_drawer.send_upscale.connect(self._on_tracker_send_upscale)
         self.tracker_drawer.new_files_detected.connect(lambda _n: self.tracker_handle.mark_unread())
-        root_h.addWidget(self.tracker_drawer)
+        root_h.addWidget(self.tracker_clip)
 
         # 6. Signature overlays + auto-collapse squircle pill
         self.launch_overlay = LaunchMorphOverlay(self.root, self._current_palette)
@@ -1711,14 +1716,17 @@ class GBPlaygroundWindow(QMainWindow):
             if opened:
                 self._base_width = max(self._expanded_min_size.width(), self.width())
             else:
-                self._base_width = max(self._expanded_min_size.width(), self.width() - self.tracker_drawer.width())
+                self._base_width = max(self._expanded_min_size.width(), self.width() - self.tracker_clip.width())
         self._drawer_open = opened
         self.tracker_handle.set_drawer_open(opened)
 
-        cur_w = self.tracker_drawer.width() if self.tracker_drawer.isVisible() else 0
+        cur_w = self.tracker_clip.width() if self.tracker_clip.isVisible() else 0
         target_w = DRAWER_WIDTH if opened else 0
 
         if opened:
+            self.tracker_drawer.setFixedWidth(DRAWER_WIDTH)
+            self.tracker_drawer.setGeometry(0, 0, DRAWER_WIDTH, self.root.height())
+            self.tracker_clip.show()
             self.tracker_drawer.show()
             self.tracker_drawer.poll_now()
             # Keep window inside right edge of monitor when expanding
@@ -1733,9 +1741,10 @@ class GBPlaygroundWindow(QMainWindow):
         self._drawer_anim.stop()
         if instant or theme.prefers_reduced_motion():
             self._drawer_animating = False
-            self.tracker_drawer.setFixedWidth(target_w)
+            self.tracker_clip.setFixedWidth(target_w)
+            self.tracker_drawer.setGeometry(0, 0, DRAWER_WIDTH, self.root.height())
             if not opened:
-                self.tracker_drawer.hide()
+                self.tracker_clip.hide()
             self.resize(self._base_width + target_w, self.height())
             return
 
@@ -1747,17 +1756,19 @@ class GBPlaygroundWindow(QMainWindow):
 
     def _on_drawer_anim_step(self, val: object) -> None:
         dw = max(0, int(round(float(val))))  # type: ignore[arg-type]
-        self.tracker_drawer.setFixedWidth(dw)
+        self.tracker_clip.setFixedWidth(dw)
+        self.tracker_drawer.setGeometry(0, 0, DRAWER_WIDTH, self.root.height())
         self.resize(self._base_width + dw, self.height())
 
     def _on_drawer_anim_done(self) -> None:
         self._drawer_animating = False
         if not self._drawer_open:
-            self.tracker_drawer.setFixedWidth(0)
-            self.tracker_drawer.hide()
+            self.tracker_clip.setFixedWidth(0)
+            self.tracker_clip.hide()
             self.resize(self._base_width, self.height())
         else:
-            self.tracker_drawer.setFixedWidth(DRAWER_WIDTH)
+            self.tracker_clip.setFixedWidth(DRAWER_WIDTH)
+            self.tracker_drawer.setGeometry(0, 0, DRAWER_WIDTH, self.root.height())
             self.resize(self._base_width + DRAWER_WIDTH, self.height())
 
     def _on_tracker_send_prep(self, path: Path) -> None:
@@ -1963,7 +1974,7 @@ class GBPlaygroundWindow(QMainWindow):
         skip = (self.launch_overlay, self.close_overlay, self.collapse_overlay, self.collapsed_pill)
         for child in self.root.children():
             if isinstance(child, QWidget) and child not in skip:
-                if child is getattr(self, "tracker_drawer", None) and visible and not self._drawer_open:
+                if child is getattr(self, "tracker_clip", None) and visible and not self._drawer_open:
                     child.setVisible(False)
                     continue
                 child.setVisible(visible)
@@ -2143,7 +2154,7 @@ class GBPlaygroundWindow(QMainWindow):
                 save_w = self._base_width
                 save_h = self._expanded_size.height()
             else:
-                drawer_extra = self.tracker_drawer.width() if (hasattr(self, "tracker_drawer") and self.tracker_drawer.isVisible()) else 0
+                drawer_extra = self.tracker_clip.width() if (hasattr(self, "tracker_clip") and self.tracker_clip.isVisible()) else 0
                 save_w = max(self._expanded_min_size.width(), self.width() - drawer_extra)
                 save_h = self.height()
             STATE_FILE.write_text(
@@ -2161,6 +2172,8 @@ class GBPlaygroundWindow(QMainWindow):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        if hasattr(self, "tracker_clip") and hasattr(self, "tracker_drawer"):
+            self.tracker_drawer.setGeometry(0, 0, DRAWER_WIDTH, self.root.height())
         if hasattr(self, "launch_overlay"):
             self.launch_overlay.setGeometry(self.root.rect())
         if hasattr(self, "close_overlay"):
