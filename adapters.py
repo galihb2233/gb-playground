@@ -627,9 +627,12 @@ def _enhance_upscaler_overlay(ro: QWidget) -> None:
 
 
 def _enhance_upscaler_main_ui(win: QMainWindow, mod: ModuleType) -> None:
-    """Hide main log box, add compact horizontal MP4 / MOV (ProRes 422 HQ) radios, and enlarge Export."""
+    """Hide main log box, add Source/Custom output dir (auto D:\\Upscale\\MMDDYY), MP4/MOV radios, and enlarge Export."""
+    import json
+    import re
+    from datetime import datetime
     from PyQt6.QtGui import QFont
-    from PyQt6.QtWidgets import QButtonGroup, QHBoxLayout, QRadioButton, QWidget
+    from PyQt6.QtWidgets import QButtonGroup, QFileDialog, QHBoxLayout, QLineEdit, QPushButton, QRadioButton, QWidget
 
     root = win.centralWidget()
     lay = root.layout() if root is not None else None
@@ -641,13 +644,33 @@ def _enhance_upscaler_main_ui(win: QMainWindow, mod: ModuleType) -> None:
     if log_box is not None:
         log_box.hide()
 
-    # 2. Compact horizontal radio selector: MP4 (default) | MOV (ProRes 422 HQ)
-    fmt_row_widget = QWidget(root)
-    fmt_row_widget.setStyleSheet("background: transparent;")
-    fmt_lay = QHBoxLayout(fmt_row_widget)
-    fmt_lay.setContentsMargins(4, 2, 4, 0)
-    fmt_lay.setSpacing(22)
-    fmt_lay.addStretch(1)
+    def _today_default_custom_dir() -> str:
+        return f"D:\\Upscale\\{datetime.now().strftime('%m%d%y')}"
+
+    prefs_path = BASE_DIR / "data" / "upscaler_prefs.json"
+
+    def _load_custom_dir() -> str:
+        default_dir = _today_default_custom_dir()
+        if not prefs_path.is_file():
+            return default_dir
+        try:
+            data = json.loads(prefs_path.read_text(encoding="utf-8"))
+            saved = str(data.get("custom_dir", "")).strip()
+            if not saved:
+                return default_dir
+            # Auto-roll previous date folders under D:\Upscale\MMDDYY to today's MMDDYY
+            if re.fullmatch(r"[dD]:\\Upscale\\\d{6}\\?", saved):
+                return default_dir
+            return saved
+        except Exception:
+            return default_dir
+
+    def _save_custom_dir(val: str) -> None:
+        try:
+            prefs_path.parent.mkdir(parents=True, exist_ok=True)
+            prefs_path.write_text(json.dumps({"custom_dir": val.strip()}, indent=2), encoding="utf-8")
+        except OSError:
+            pass
 
     radio_qss = """
         QRadioButton {
@@ -660,6 +683,9 @@ def _enhance_upscaler_main_ui(win: QMainWindow, mod: ModuleType) -> None:
         }
         QRadioButton:hover {
             color: #ffffff;
+        }
+        QRadioButton:disabled {
+            color: #5c6e65;
         }
         QRadioButton::indicator {
             width: 14px;
@@ -678,6 +704,110 @@ def _enhance_upscaler_main_ui(win: QMainWindow, mod: ModuleType) -> None:
         }
     """
 
+    # 2. Compact Output Directory row: (•) Source   ( ) Custom [ D:\Upscale\MMDDYY ] [Browse]
+    dir_row_widget = QWidget(root)
+    dir_row_widget.setStyleSheet("background: transparent;")
+    dir_lay = QHBoxLayout(dir_row_widget)
+    dir_lay.setContentsMargins(4, 2, 4, 0)
+    dir_lay.setSpacing(10)
+
+    dir_group = QButtonGroup(dir_row_widget)
+    radio_src = QRadioButton("Source", dir_row_widget)
+    radio_custom = QRadioButton("Custom", dir_row_widget)
+    radio_src.setChecked(True)  # Always default to Source
+    for rb in (radio_src, radio_custom):
+        rb.setStyleSheet(radio_qss)
+        rb.setCursor(Qt.CursorShape.PointingHandCursor)
+        dir_group.addButton(rb)
+        dir_lay.addWidget(rb)
+
+    custom_edit = QLineEdit(_load_custom_dir(), dir_row_widget)
+    custom_edit.setPlaceholderText(_today_default_custom_dir())
+    custom_edit.setFixedHeight(28)
+    custom_edit.setStyleSheet("""
+        QLineEdit {
+            background-color: rgba(11, 16, 13, 185);
+            color: #d1fae5;
+            border: 1px solid #24382d;
+            border-radius: 7px;
+            padding: 0 9px;
+            font-family: 'Google Sans', 'Segoe UI';
+            font-size: 11px;
+        }
+        QLineEdit:focus {
+            border-color: #34d399;
+        }
+        QLineEdit:disabled {
+            color: #5b6d63;
+            background-color: rgba(11, 14, 12, 115);
+            border-color: #1c2620;
+        }
+    """)
+    dir_lay.addWidget(custom_edit, stretch=1)
+
+    browse_btn = QPushButton("Browse", dir_row_widget)
+    browse_btn.setFixedHeight(28)
+    browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    browse_btn.setStyleSheet("""
+        QPushButton {
+            background-color: rgba(20, 31, 25, 195);
+            color: #d1fae5;
+            border: 1px solid #2a4336;
+            border-radius: 7px;
+            padding: 0 12px;
+            font-family: 'Google Sans', 'Segoe UI';
+            font-size: 11px;
+            font-weight: 600;
+        }
+        QPushButton:hover {
+            background-color: rgba(28, 46, 36, 225);
+            border-color: #4ade80;
+            color: #ffffff;
+        }
+        QPushButton:disabled {
+            color: #586960;
+            background-color: rgba(14, 19, 16, 120);
+            border-color: #1e2822;
+        }
+    """)
+    dir_lay.addWidget(browse_btn)
+
+    def _sync_dir_enabled() -> None:
+        is_custom = radio_custom.isChecked()
+        custom_edit.setEnabled(is_custom)
+        browse_btn.setEnabled(is_custom)
+
+    def _on_browse() -> None:
+        start_dir = custom_edit.text().strip() or _today_default_custom_dir()
+        probe = Path(start_dir)
+        while not probe.exists() and probe.parent != probe:
+            probe = probe.parent
+        picked = QFileDialog.getExistingDirectory(win, "Select Upscaler Output Folder", str(probe))
+        if picked:
+            norm = str(Path(picked))
+            custom_edit.setText(norm)
+            _save_custom_dir(norm)
+
+    radio_src.toggled.connect(lambda _checked: _sync_dir_enabled())
+    radio_custom.toggled.connect(lambda _checked: _sync_dir_enabled())
+    custom_edit.editingFinished.connect(lambda: _save_custom_dir(custom_edit.text()))
+    browse_btn.clicked.connect(_on_browse)
+    _sync_dir_enabled()
+
+    win._gb_dir_group = dir_group  # type: ignore[attr-defined]
+    win._gb_radio_src = radio_src  # type: ignore[attr-defined]
+    win._gb_radio_custom = radio_custom  # type: ignore[attr-defined]
+    win._gb_custom_dir_edit = custom_edit  # type: ignore[attr-defined]
+    win._gb_custom_dir_btn = browse_btn  # type: ignore[attr-defined]
+
+    # 3. Compact horizontal format selector: MP4 (default) | MOV (ProRes 422 HQ)
+    fmt_row_widget = QWidget(root)
+    fmt_row_widget.setStyleSheet("background: transparent;")
+    fmt_lay = QHBoxLayout(fmt_row_widget)
+    fmt_lay.setContentsMargins(4, 0, 4, 0)
+    fmt_lay.setSpacing(22)
+    fmt_lay.addStretch(1)
+
     fmt_group = QButtonGroup(fmt_row_widget)
     radio_mp4 = QRadioButton("MP4 (H.264)", fmt_row_widget)
     radio_mov = QRadioButton("MOV (ProRes 422 HQ)", fmt_row_widget)
@@ -693,16 +823,18 @@ def _enhance_upscaler_main_ui(win: QMainWindow, mod: ModuleType) -> None:
     win._gb_radio_mp4 = radio_mp4  # type: ignore[attr-defined]
     win._gb_radio_mov = radio_mov  # type: ignore[attr-defined]
 
-    # Insert directly above Export button
+    # Insert Output dir row + Format radio row directly above Export button
     export_btn = getattr(win, "export_btn", None)
     if export_btn is not None:
         exp_idx = lay.indexOf(export_btn)
         if exp_idx >= 0:
-            lay.insertWidget(exp_idx, fmt_row_widget)
+            lay.insertWidget(exp_idx, dir_row_widget)
+            lay.insertWidget(exp_idx + 1, fmt_row_widget)
         else:
+            lay.addWidget(dir_row_widget)
             lay.addWidget(fmt_row_widget)
 
-        # 3. Enlarge Export button for a bold, effortless primary CTA
+        # 4. Enlarge Export button for a bold, effortless primary CTA
         export_btn.setMinimumHeight(68)
         export_btn.setFixedHeight(68)
         f = QFont(export_btn.font())
@@ -710,11 +842,11 @@ def _enhance_upscaler_main_ui(win: QMainWindow, mod: ModuleType) -> None:
         f.setWeight(QFont.Weight.Bold)
         export_btn.setFont(f)
     else:
+        lay.addWidget(dir_row_widget)
         lay.addWidget(fmt_row_widget)
 
-    # 4. Patch encoder & output path dynamically based on selected radio (default MP4)
+    # 5. Patch encoder & output path dynamically based on selected dir + format radios
     orig_select_enc = mod.select_h264_encoder  # type: ignore[attr-defined]
-    orig_unique_out = mod.unique_output_path  # type: ignore[attr-defined]
 
     def _dynamic_encoder(env: dict) -> list[str]:
         if radio_mov.isChecked():
@@ -722,14 +854,26 @@ def _enhance_upscaler_main_ui(win: QMainWindow, mod: ModuleType) -> None:
         return orig_select_enc(env)
 
     def _dynamic_output_path(source: Path, suffix: str = "rhea_4k") -> Path:
-        if not radio_mov.isChecked():
-            return orig_unique_out(source, suffix)
-        cand = source.with_name(f"{source.stem}_{suffix}_prores422hq.mov")
+        if radio_custom.isChecked():
+            raw_dir = custom_edit.text().strip() or _today_default_custom_dir()
+            out_dir = Path(raw_dir)
+            out_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            out_dir = source.parent
+
+        if radio_mov.isChecked():
+            stem_suffix = f"{suffix}_prores422hq"
+            ext = ".mov"
+        else:
+            stem_suffix = suffix
+            ext = ".mp4"
+
+        cand = out_dir / f"{source.stem}_{stem_suffix}{ext}"
         if not cand.exists():
             return cand
         idx = 2
         while True:
-            cand = source.with_name(f"{source.stem}_{suffix}_prores422hq_{idx}.mov")
+            cand = out_dir / f"{source.stem}_{stem_suffix}_{idx}{ext}"
             if not cand.exists():
                 return cand
             idx += 1
@@ -749,7 +893,19 @@ def _apply_topaz_missing_state(win: QMainWindow) -> None:
     win.dropEvent = lambda e: e.ignore()  # type: ignore[method-assign]
 
     # Disable all interactive controls so nothing errors out
-    for attr in ("drop_zone", "model_switch", "radio_1080", "radio_4k", "_gb_radio_mp4", "_gb_radio_mov", "export_btn"):
+    for attr in (
+        "drop_zone",
+        "model_switch",
+        "radio_1080",
+        "radio_4k",
+        "_gb_radio_src",
+        "_gb_radio_custom",
+        "_gb_custom_dir_edit",
+        "_gb_custom_dir_btn",
+        "_gb_radio_mp4",
+        "_gb_radio_mov",
+        "export_btn",
+    ):
         w = getattr(win, attr, None)
         if w is not None:
             w.setEnabled(False)

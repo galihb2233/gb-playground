@@ -1,6 +1,7 @@
 __pycache__/
 *.py[cod]
 data/window_state.json
+data/upscaler_prefs.json
 
 # Runtime folders inside bundled apps
 apps/omni-video-preparer/data/
