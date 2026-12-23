@@ -85,6 +85,7 @@ class DotsBackgroundRoot(QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self._palette = palette
+        self._bg_opacity = 0.84  # default ~84% (alpha 214)
         self._orbit_angle = 0.0
         self._dots_fade = 0.0 if not theme.prefers_reduced_motion() else 1.0
         self._suppress_paint = False
@@ -102,6 +103,11 @@ class DotsBackgroundRoot(QWidget):
 
     def set_palette(self, palette: theme.TabPalette) -> None:
         self._palette = palette
+        self.update()
+
+    def set_bg_opacity(self, pct: int) -> None:
+        pct = max(35, min(100, int(pct)))
+        self._bg_opacity = pct / 100.0
         self.update()
 
     @pyqtProperty(float)
@@ -160,7 +166,9 @@ class DotsBackgroundRoot(QWidget):
         clip = QPainterPath()
         clip.addRoundedRect(rect, radius, radius)
 
-        p.fillPath(clip, pal.bg_root)
+        bg = QColor(pal.bg_root)
+        bg.setAlpha(int(round(255.0 * self._bg_opacity)))
+        p.fillPath(clip, bg)
 
         if self._dots_fade > 0.01:
             p.save()
@@ -229,6 +237,11 @@ class IridescentTitleLabel(QWidget):
 
     def set_palette(self, palette: theme.TabPalette) -> None:
         self._palette = palette
+        self.update()
+
+    def set_bg_opacity(self, pct: int) -> None:
+        pct = max(35, min(100, int(pct)))
+        self._bg_opacity = pct / 100.0
         self.update()
 
     def _on_tick(self) -> None:
@@ -352,6 +365,18 @@ class TitleBarButton(QPushButton):
         p.setPen(pen)
         if self._glyph == "min":
             p.drawLine(QPointF(cx - 6.5, cy + 0.5), QPointF(cx + 6.5, cy + 0.5))
+        elif self._glyph == "gear":
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(fg, 1.55, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawEllipse(QPointF(cx, cy), 4.2, 4.2)
+            p.drawEllipse(QPointF(cx, cy), 1.6, 1.6)
+            for k in range(8):
+                ang = k * (math.pi / 4.0)
+                x1 = cx + math.cos(ang) * 4.9
+                y1 = cy + math.sin(ang) * 4.9
+                x2 = cx + math.cos(ang) * 7.0
+                y2 = cy + math.sin(ang) * 7.0
+                p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
         else:
             p.drawLine(QPointF(cx - 5.5, cy - 5.5), QPointF(cx + 5.5, cy + 5.5))
             p.drawLine(QPointF(cx + 5.5, cy - 5.5), QPointF(cx - 5.5, cy + 5.5))
@@ -384,17 +409,21 @@ class DraggableHeader(QWidget):
 
         lay.addLayout(text_col, stretch=1)
 
+        self.settings_btn = TitleBarButton("gear", is_close=False, parent=self)
+        self.settings_btn.setToolTip("Settings")
         self.min_btn = TitleBarButton("min", is_close=False, parent=self)
         self.min_btn.clicked.connect(host.showMinimized)
         self.close_btn = TitleBarButton("close", is_close=True, parent=self)
         self.close_btn.clicked.connect(host.close)
 
+        lay.addWidget(self.settings_btn, alignment=Qt.AlignmentFlag.AlignTop)
         lay.addWidget(self.min_btn, alignment=Qt.AlignmentFlag.AlignTop)
         lay.addWidget(self.close_btn, alignment=Qt.AlignmentFlag.AlignTop)
 
     def set_palette(self, palette: theme.TabPalette) -> None:
         self.title_lbl.set_palette(palette)
         self.subtitle_lbl.setStyleSheet(f"color: {palette.subtitle_color.name()}; background: transparent;")
+        self.settings_btn.set_accent_tint(palette.track_border)
         self.min_btn.set_accent_tint(palette.track_border)
 
     def set_subtitle(self, text: str) -> None:
@@ -448,6 +477,11 @@ class ToolSwitch(QWidget):
 
     def set_palette(self, palette: theme.TabPalette) -> None:
         self._palette = palette
+        self.update()
+
+    def set_bg_opacity(self, pct: int) -> None:
+        pct = max(35, min(100, int(pct)))
+        self._bg_opacity = pct / 100.0
         self.update()
 
     @pyqtProperty(float)
@@ -842,7 +876,7 @@ class LaunchMorphOverlay(QWidget):
         self._root.set_suppress_paint(False)
         win = self._root.window()
         for child in self._root.children():
-            if isinstance(child, QWidget) and child is not self and not isinstance(child, (CloseMorphOverlay, LiquidCollapseOverlay, CollapsedPillWidget)):
+            if isinstance(child, QWidget) and child is not self and not isinstance(child, (CloseMorphOverlay, LiquidCollapseOverlay, CollapsedPillWidget, SettingsPopover)):
                 if child is getattr(win, "tracker_clip", None) and not getattr(win, "_drawer_open", False):
                     continue
                 child.setVisible(True)
@@ -880,7 +914,7 @@ class LaunchMorphOverlay(QWidget):
         self._root.set_suppress_paint(False)
         win = self._root.window()
         for child in self._root.children():
-            if isinstance(child, QWidget) and child is not self and not isinstance(child, (CloseMorphOverlay, LiquidCollapseOverlay, CollapsedPillWidget)):
+            if isinstance(child, QWidget) and child is not self and not isinstance(child, (CloseMorphOverlay, LiquidCollapseOverlay, CollapsedPillWidget, SettingsPopover)):
                 if child is getattr(win, "tracker_clip", None) and not getattr(win, "_drawer_open", False):
                     child.setVisible(False)
                     continue
@@ -1519,6 +1553,137 @@ class LiquidCollapseOverlay(QWidget):
             paint_collapsed_squircle(p, rect, rad, self._palette, self._action_text, text_alpha, self._anchor, draw_fill=False)
 
 
+class SettingsPopover(QWidget):
+    """Floating translucent settings card anchored under the header gear button."""
+
+    opacity_changed = pyqtSignal(int)
+
+    def __init__(self, palette: theme.TabPalette, initial_opacity: int = 84, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        from PyQt6.QtWidgets import QSlider
+
+        self._palette = palette
+        self.setFixedSize(244, 112)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.hide()
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(8)
+
+        # Header row: Settings + Reset link
+        hdr = QHBoxLayout()
+        hdr.setContentsMargins(0, 0, 0, 0)
+        self._title_lbl = QLabel("Settings", self)
+        self._title_lbl.setFont(QFont(theme.APP_FONT_FAMILY, 10, QFont.Weight.Bold))
+        hdr.addWidget(self._title_lbl, stretch=1)
+
+        self._reset_btn = QPushButton("Reset", self)
+        self._reset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._reset_btn.setFixedHeight(20)
+        self._reset_btn.setFont(QFont(theme.APP_FONT_FAMILY, 8, QFont.Weight.DemiBold))
+        self._reset_btn.clicked.connect(lambda: self.slider.setValue(84))
+        hdr.addWidget(self._reset_btn)
+        lay.addLayout(hdr)
+
+        # Label + live percentage readout
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 2, 0, 0)
+        self._lbl = QLabel("Window Transparency", self)
+        self._lbl.setFont(QFont(theme.APP_FONT_FAMILY, 9))
+        row.addWidget(self._lbl, stretch=1)
+
+        self._val_lbl = QLabel(f"{initial_opacity}%", self)
+        self._val_lbl.setFont(QFont(theme.APP_FONT_FAMILY, 9, QFont.Weight.Bold))
+        row.addWidget(self._val_lbl)
+        lay.addLayout(row)
+
+        # Opacity slider (35% .. 100%, default 84%)
+        self.slider = QSlider(Qt.Orientation.Horizontal, self)
+        self.slider.setRange(35, 100)
+        self.slider.setValue(max(35, min(100, initial_opacity)))
+        self.slider.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.slider.valueChanged.connect(self._on_val)
+        lay.addWidget(self.slider)
+
+        self.set_palette(palette)
+
+    def _on_val(self, val: int) -> None:
+        self._val_lbl.setText(f"{val}%")
+        self.opacity_changed.emit(int(val))
+
+    def set_value_silent(self, val: int) -> None:
+        val = max(35, min(100, int(val)))
+        self.slider.blockSignals(True)
+        self.slider.setValue(val)
+        self.slider.blockSignals(False)
+        self._val_lbl.setText(f"{val}%")
+
+    def value(self) -> int:
+        return int(self.slider.value())
+
+    def set_palette(self, palette: theme.TabPalette) -> None:
+        self._palette = palette
+        acc = palette.accent_mid.name()
+        acc_hi = palette.accent_end.name()
+        sc = palette.subtitle_color.name()
+        self._title_lbl.setStyleSheet(f"color: {acc_hi}; background: transparent;")
+        self._lbl.setStyleSheet("color: #dbe8e2; background: transparent;")
+        self._val_lbl.setStyleSheet(f"color: {acc_hi}; background: transparent;")
+        self._reset_btn.setStyleSheet(
+            f"""
+            QPushButton {{
+                background: rgba(255, 255, 255, 12);
+                color: {sc};
+                border: 1px solid {palette.track_border.name()};
+                border-radius: 6px;
+                padding: 0 8px;
+            }}
+            QPushButton:hover {{
+                background: rgba({palette.accent_start.red()}, {palette.accent_start.green()}, {palette.accent_start.blue()}, 48);
+                color: #ffffff;
+                border-color: {acc};
+            }}
+            """
+        )
+        self.slider.setStyleSheet(
+            f"""
+            QSlider::groove:horizontal {{
+                height: 6px;
+                background: rgba(255, 255, 255, 24);
+                border-radius: 3px;
+            }}
+            QSlider::sub-page:horizontal {{
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                    stop:0 {palette.accent_start.name()}, stop:1 {acc_hi});
+                border-radius: 3px;
+            }}
+            QSlider::handle:horizontal {{
+                width: 16px;
+                height: 16px;
+                margin: -5px 0;
+                border-radius: 8px;
+                background: #f8fafc;
+                border: 2px solid {acc};
+            }}
+            QSlider::handle:horizontal:hover {{
+                background: {acc_hi};
+            }}
+            """
+        )
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(0.75, 0.75, self.width() - 1.5, self.height() - 1.5)
+        bg = QColor(self._palette.bg_root)
+        bg.setAlpha(252)
+        p.setPen(QPen(self._palette.accent_mid, 1.2))
+        p.setBrush(bg)
+        p.drawRoundedRect(rect, 13.0, 13.0)
+
+
 class GBPlaygroundWindow(QMainWindow):
     """Unified borderless window hosting Omni Prep (Blue), PromptDrop (Amber), and Topaz Quick (Green)."""
 
@@ -1554,6 +1719,7 @@ class GBPlaygroundWindow(QMainWindow):
         self._drawer_open = False
         self._drawer_animating = False
         self._base_width = 780
+        self._window_opacity_pct = 84
         self.tools: list[EmbeddedTool] = []
 
         self._drawer_anim = QVariantAnimation(self)
@@ -1662,7 +1828,11 @@ class GBPlaygroundWindow(QMainWindow):
         self.tracker_drawer.new_files_detected.connect(lambda _n: self.tracker_handle.mark_unread())
         root_h.addWidget(self.tracker_clip)
 
-        # 6. Signature overlays + auto-collapse squircle pill
+        # 6. Signature overlays + auto-collapse squircle pill + settings popover
+        self.settings_popover = SettingsPopover(self._current_palette, self._window_opacity_pct, self.root)
+        self.settings_popover.opacity_changed.connect(self._on_opacity_changed)
+        self.header.settings_btn.clicked.connect(self.toggle_settings_popover)
+
         self.launch_overlay = LaunchMorphOverlay(self.root, self._current_palette)
         self.close_overlay = CloseMorphOverlay(self.root, self._current_palette)
         self.close_overlay.finished.connect(self._finalize_close)
@@ -1696,6 +1866,8 @@ class GBPlaygroundWindow(QMainWindow):
             self.tracker_handle.set_palette(pal)
         if hasattr(self, "tracker_drawer"):
             self.tracker_drawer.set_palette(pal)
+        if hasattr(self, "settings_popover"):
+            self.settings_popover.set_palette(pal)
         fc = pal.footer_color
         self.footer_lbl.setStyleSheet(
             f"color: rgba({fc.red()}, {fc.green()}, {fc.blue()}, {fc.alpha()}); background: transparent;"
@@ -1970,14 +2142,41 @@ class GBPlaygroundWindow(QMainWindow):
             snap = render_translucent_snapshot(self.root)
         self.collapse_overlay.play_expand(snap, pill_size, action_line)
 
+    # ---- Settings popover (Window Transparency) ----
+    def _position_settings_popover(self) -> None:
+        if not hasattr(self, "settings_popover"):
+            return
+        btn_br = self.header.settings_btn.mapTo(self.root, QPoint(self.header.settings_btn.width(), self.header.settings_btn.height()))
+        px = max(12, btn_br.x() - self.settings_popover.width() + 24)
+        py = btn_br.y() + 6
+        self.settings_popover.move(px, py)
+        self.settings_popover.raise_()
+
+    def toggle_settings_popover(self) -> None:
+        self._touch_activity()
+        if self.settings_popover.isVisible():
+            self.settings_popover.hide()
+        else:
+            self._position_settings_popover()
+            self.settings_popover.show()
+            self.settings_popover.raise_()
+
+    def _on_opacity_changed(self, pct: int) -> None:
+        self._touch_activity()
+        self._window_opacity_pct = max(35, min(100, int(pct)))
+        self.root.set_bg_opacity(self._window_opacity_pct)
+        self._save_window_state()
+
     def _root_restore_children(self, visible: bool) -> None:
-        skip = (self.launch_overlay, self.close_overlay, self.collapse_overlay, self.collapsed_pill)
+        skip = (self.launch_overlay, self.close_overlay, self.collapse_overlay, self.collapsed_pill, self.settings_popover)
         for child in self.root.children():
             if isinstance(child, QWidget) and child not in skip:
                 if child is getattr(self, "tracker_clip", None) and visible and not self._drawer_open:
                     child.setVisible(False)
                     continue
                 child.setVisible(visible)
+        if not visible and hasattr(self, "settings_popover"):
+            self.settings_popover.hide()
 
     def _on_expand_morph_done(self) -> None:
         self._collapse_morphing = False
@@ -2090,6 +2289,18 @@ class GBPlaygroundWindow(QMainWindow):
             QEvent.Type.Drop,
         ):
             self._touch_activity()
+        # Dismiss settings popover on click outside it (or Escape)
+        if hasattr(self, "settings_popover") and self.settings_popover.isVisible():
+            if etype == QEvent.Type.KeyPress and hasattr(event, "key") and event.key() == Qt.Key.Key_Escape:
+                self.settings_popover.hide()
+                return True
+            if etype == QEvent.Type.MouseButtonPress:
+                if (
+                    obj is not self.settings_popover
+                    and not self.settings_popover.isAncestorOf(obj)
+                    and obj is not self.header.settings_btn
+                ):
+                    self.settings_popover.hide()
         if self._collapsed or self._collapse_morphing or self.isMaximized():
             return False
         if etype not in (QEvent.Type.MouseMove, QEvent.Type.HoverMove, QEvent.Type.MouseButtonPress):
@@ -2143,6 +2354,12 @@ class GBPlaygroundWindow(QMainWindow):
 
         # Remember base expanded width (without transient drawer width)
         self._base_width = max(self._expanded_min_size.width(), self.width())
+        saved_op = data.get("opacity", 84)
+        if isinstance(saved_op, (int, float)):
+            self._window_opacity_pct = max(35, min(100, int(saved_op)))
+            self.root.set_bg_opacity(self._window_opacity_pct)
+            if hasattr(self, "settings_popover"):
+                self.settings_popover.set_value_silent(self._window_opacity_pct)
 
     def _save_window_state(self) -> None:
         if self.isMinimized():
@@ -2164,6 +2381,7 @@ class GBPlaygroundWindow(QMainWindow):
                     "w": int(save_w),
                     "h": int(save_h),
                     "tab": int(self.stack.currentIndex()),
+                    "opacity": int(self._window_opacity_pct),
                 }),
                 encoding="utf-8",
             )
@@ -2174,6 +2392,8 @@ class GBPlaygroundWindow(QMainWindow):
         super().resizeEvent(event)
         if hasattr(self, "tracker_clip") and hasattr(self, "tracker_drawer"):
             self.tracker_drawer.setGeometry(0, 0, DRAWER_WIDTH, self.root.height())
+        if hasattr(self, "settings_popover") and self.settings_popover.isVisible():
+            self._position_settings_popover()
         if hasattr(self, "launch_overlay"):
             self.launch_overlay.setGeometry(self.root.rect())
         if hasattr(self, "close_overlay"):
